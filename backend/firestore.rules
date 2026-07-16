@@ -1,0 +1,158 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ────────────────────────────────────────────
+    // Helper Functions
+    // ────────────────────────────────────────────
+    
+    // Check if user is authenticated
+    function isAuth() {
+      return request.auth != null;
+    }
+    
+    // Check if user is the document owner
+    function isOwner(userId) {
+      return isAuth() && request.auth.uid == userId;
+    }
+    
+    // Check user role via custom claims
+    function hasRole(role) {
+      return isAuth() && request.auth.token.role == role;
+    }
+    
+    // Check if user is admin
+    function isAdmin() {
+      return hasRole('admin');
+    }
+    
+    // ────────────────────────────────────────────
+    // Users Collection
+    // ────────────────────────────────────────────
+    match /users/{userId} {
+      // Users can read/write their own profile
+      allow read: if isOwner(userId) || hasRole('teacher') || isAdmin();
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+    
+    // ────────────────────────────────────────────
+    // Students/Children Collection
+    // ────────────────────────────────────────────
+    match /children/{studentId} {
+      // Student can read their own profile, or the assigned teacher, or admin
+      allow read: if isAuth() && (
+        isOwner(studentId) ||
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Student themselves or admin can create/update
+      allow create: if isAuth() && (
+        isOwner(studentId) ||
+        isAdmin()
+      );
+      
+      allow update: if isAuth() && (
+        isOwner(studentId) ||
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      allow delete: if isAdmin();
+      
+      // Progress subcollection
+      match /progress/{progressId} {
+        allow read, write: if isAuth() && (
+          isOwner(studentId) ||
+          get(/databases/$(database)/documents/children/$(studentId)).data.teacherId == request.auth.uid ||
+          isAdmin()
+        );
+      }
+    }
+    
+    // ────────────────────────────────────────────
+    // Lessons Collection (mostly read-only)
+    // ────────────────────────────────────────────
+    match /lessons/{lessonId} {
+      // All authenticated users can read lessons
+      allow read: if isAuth();
+      // Only admins and teachers can create/modify lessons
+      allow write: if isAdmin() || hasRole('teacher');
+    }
+    
+    // ────────────────────────────────────────────
+    // Quests Collection (read-only for non-admins)
+    // ────────────────────────────────────────────
+    match /quests/{questId} {
+      allow read: if isAuth();
+      allow write: if isAdmin();
+    }
+    
+    // ────────────────────────────────────────────
+    // Achievements Collection
+    // ────────────────────────────────────────────
+    match /achievements/{achievementId} {
+      allow read: if isAuth();
+      allow write: if isAdmin();
+    }
+    
+    // ────────────────────────────────────────────
+    // Teachers Collection
+    // ────────────────────────────────────────────
+    match /teachers/{teacherId} {
+      // Anyone authenticated can view teacher directory (for allocation)
+      allow read: if isAuth();
+      allow create: if isOwner(teacherId);
+      allow update: if isOwner(teacherId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+    
+    // ────────────────────────────────────────────
+    // Teaching Assignments
+    // ────────────────────────────────────────────
+    match /assignments/{assignmentId} {
+      allow read: if isAuth() && (
+        resource.data.teacherId == request.auth.uid ||
+        resource.data.studentId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuth() && (hasRole('teacher') || isAdmin());
+      allow update: if isAuth() && (
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+    
+    // ────────────────────────────────────────────
+    // Sessions (Video/Teaching Sessions)
+    // ────────────────────────────────────────────
+    match /sessions/{sessionId} {
+      allow read: if isAuth() && (
+        resource.data.teacherId == request.auth.uid ||
+        resource.data.studentId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if hasRole('teacher') || isAdmin();
+      allow update: if isAuth() && (
+        resource.data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+    
+    // ────────────────────────────────────────────
+    // Analytics (read by student/teacher, write by cloud functions/admin)
+    // ────────────────────────────────────────────
+    match /analytics/{studentId}/sessions/{sessionId} {
+      allow read: if isAuth() && (
+        isOwner(studentId) ||
+        get(/databases/$(database)/documents/children/$(studentId)).data.teacherId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if isAdmin();
+    }
+  }
+}
